@@ -2,23 +2,36 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 from io import BytesIO
 import os
 from pathlib import Path
+import random
 import sys
 import tempfile
 import wave
 from threading import Event, Lock, RLock
-from typing import Callable
+from typing import TYPE_CHECKING, Callable, NamedTuple
 
-from .voice_profiles import VoiceProfileStore
+from .voice_profiles import VoiceProfile, VoiceProfileStore
 from .pronunciation import PronunciationDictionary
 from .queue_manager import PreparedSpeech, speech_text_key
+from .speech_playback import shape_playback_wav
+
+if TYPE_CHECKING:
+    from torch import Tensor
 
 
 MODE_STEPS = {"Fast Mode": 8, "Balanced Mode": 16, "Story Mode": 32}
 SHORT_SPEECH_MIN_PEAK = 0.02
 PROTECTED_SPEECH_LENGTH = 24
+
+
+class _ReferenceAudio(NamedTuple):
+    waveform: Tensor
+    sample_rate: int
+    text: str
+    original_seconds: float
 
 
 class JaiTtsEngine:
@@ -38,15 +51,10 @@ class JaiTtsEngine:
         self.work_dir = self.project_root / "work"
         self.model_dir = self.work_dir / "models" / "jaitts"
         self.source_dir = self.work_dir / "sources" / "thonburian-tts"
-        self.voice_store = voice_store or VoiceProfileStore(
-            self.work_dir / "settings" / "voice_profiles.json",
-            self.source_dir / "assets" / "000000.wav",
-            "ใครเป็นผู้รับ",
-            self.work_dir / "voice_refs" / "jaitts_thai_802" / "voices.json",
-            self.project_root / "data" / "characters.json",
-        )
+        self.voice_store = voice_store or VoiceProfileStore(self.project_root)
         self.pronunciation_dictionary = pronunciation_dictionary
         self._pipeline = None
+        self._cached_reference = lru_cache(maxsize=64)(self._load_reference)
         self._synthesis_lock = RLock()
         self._playback_lock = Lock()
         self._warmed_up_modes: set[str] = set()
@@ -121,6 +129,68 @@ class JaiTtsEngine:
             temp_dir=str(self.work_dir / "results" / "jai-temp"),
         )
 
+    def _load_reference(self, path: Path, text: str, _mtime_ns: int, _size: int) -> _ReferenceAudio:
+        """Run FlowTTS's existing reference cleanup once per version of a clip."""
+        import torchaudio
+        from flowtts.infer.utils_infer import preprocess_ref_audio_text
+        from flowtts.inference import remove_silence_edges
+        from pydub import AudioSegment
+
+        audio = AudioSegment.from_file(path)
+        duration = min(float(audio.duration_seconds), 12.0)
+        trimmed = self._pipeline._process_audio_silence(audio)
+        trimmed = remove_silence_edges(trimmed) + AudioSegment.silent(
+            duration=self._pipeline.audio_config.silence_padding,
+        )
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as stream:
+            temporary = Path(stream.name)
+        try:
+            trimmed.export(temporary, format="wav").close()
+            reference, text = preprocess_ref_audio_text(str(temporary), text, show_info=lambda _: None)
+            try:
+                waveform, sample_rate = torchaudio.load(reference)
+            finally:
+                Path(reference).unlink(missing_ok=True)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return _ReferenceAudio(waveform, sample_rate, text, duration)
+
+    def _reference(self, profile: VoiceProfile) -> _ReferenceAudio:
+        path = Path(profile.reference_audio)
+        stamp = path.stat()
+        return self._cached_reference(path, profile.reference_text, stamp.st_mtime_ns, stamp.st_size)
+
+    def _render(self, text: str, reference: _ReferenceAudio, speed: float = 1.0) -> bytes:
+        import soundfile as sf
+        from f5_tts.model.utils import seed_everything
+        from flowtts.infer.utils_infer import chunk_text, infer_batch_process
+
+        waveform, sample_rate, ref_text, _ = reference
+        config = self._pipeline.audio_config
+        model = self._pipeline.model
+        seed = self._pipeline.model_config.seed
+        model.seed = seed if seed != -1 else random.randrange(4294967295)
+        seed_everything(model.seed)
+        seconds = waveform.shape[-1] / sample_rate
+        max_chars = int(len(ref_text.encode("utf-8")) / seconds * (22 - seconds))
+        batches = chunk_text(text, max_chars=max_chars)
+        # The single-chunk path runs the same sampler and vocoder without an
+        # executor or the unused spectrogram copy back from CUDA.
+        single = len(batches) == 1
+        generated = infer_batch_process(
+            (waveform, sample_rate), ref_text, batches, model.ema_model, model.vocoder,
+            mel_spec_type=model.mel_spec_type, progress=None,
+            target_rms=config.target_rms, cross_fade_duration=config.cross_fade_duration,
+            nfe_step=config.nfe_step, cfg_strength=config.cfg_strength, sway_sampling_coef=0.0,
+            speed=speed, device=model.device, streaming=single, chunk_size=sys.maxsize,
+        )
+        audio, rate, *_ = next(generated)
+        if audio is None:
+            raise ValueError("JaiTTS did not generate any audio")
+        output = BytesIO()
+        sf.write(output, audio, rate, format="WAV", subtype="PCM_16")
+        return output.getvalue()
+
     def warmup(self) -> None:
         """Run one silent throwaway inference to initialize CUDA/model kernels."""
         with self._synthesis_lock:
@@ -130,23 +200,10 @@ class JaiTtsEngine:
         mode = self.mode
         if mode in self._warmed_up_modes:
             return
+        profile = self.voice_store.default_voice()
         self._prepare()
         self._pipeline.audio_config.nfe_step = MODE_STEPS[mode]
-        profile = self.voice_store.profiles()[0]
-        reference_audio = Path(profile.reference_audio)
-        if not reference_audio.is_file():
-            raise FileNotFoundError(f"Voice reference not found: {reference_audio}")
-        temp_dir = self.work_dir / "tmp"
-        temp_dir.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="warmup-", dir=temp_dir) as folder:
-            wav_path = Path(folder) / "warmup.wav"
-            self._pipeline(
-                text="ทดสอบระบบเสียง",
-                ref_voice=str(reference_audio),
-                ref_text=profile.reference_text,
-                output_file=str(wav_path),
-                check_duration=False,
-            )
+        self._render("ทดสอบระบบเสียง", self._reference(profile))
         self._warmed_up_modes.add(mode)
 
     def speak(self, text: str, speaker: str | None = None) -> None:
@@ -172,93 +229,74 @@ class JaiTtsEngine:
             if not speech_text_key(text):
                 return None
         with self._synthesis_lock:
+            profile = self.voice_store.default_voice() if preview else self.voice_store.for_speaker(speaker)
             self._prepare()
             self._pipeline.audio_config.nfe_step = MODE_STEPS[self.mode]
-            profile = self.voice_store.profiles()[0] if preview else self.voice_store.for_speaker(speaker)
-            reference_audio = Path(profile.reference_audio)
-            if not reference_audio.is_file():
-                raise FileNotFoundError(f"Voice reference not found: {reference_audio}")
-            temp_dir = self.work_dir / "tmp"
-            with tempfile.TemporaryDirectory(prefix="speech-", dir=temp_dir) as folder:
-                wav_path = Path(folder) / "line.wav"
+            reference = self._reference(profile)
 
-                text_length = len(speech_text_key(text))
-                short = 0 < text_length <= PROTECTED_SPEECH_LENGTH
-                generation_text = text
-                generation_speed = 1.0
-                if short:
-                    import soundfile as sf
+            text_length = len(speech_text_key(text))
+            short = 0 < text_length <= PROTECTED_SPEECH_LENGTH
+            generation_text = text
+            generation_speed = 1.0
+            if short:
+                # JaiTTS estimates duration from the ratio of UTF-8 text
+                # lengths. Reserve room for the model's initial pause
+                # and the last syllable, especially with fast references.
+                if not generation_text.rstrip().endswith((".", "!", "?", "…", "ฯ")):
+                    generation_text = generation_text.rstrip() + "."
+                # The upstream model overrides its speed when the text is
+                # fewer than ten UTF-8 bytes. Punctuation adds no words.
+                while len(generation_text.encode("utf-8")) < 10:
+                    generation_text += "."
+                reference_seconds = reference.original_seconds
+                reference_bytes = len(profile.reference_text.strip().encode("utf-8")) + 3
+                target_seconds = 0.85 + 0.075 * text_length
+                estimated_seconds = (
+                    0.9 * reference_seconds * len(generation_text.encode("utf-8")) / reference_bytes
+                )
+                generation_speed = min(1.0, estimated_seconds / target_seconds)
 
-                    # JaiTTS estimates duration from the ratio of UTF-8 text
-                    # lengths. Reserve room for the model's initial pause
-                    # and the last syllable, especially with fast references.
-                    if not generation_text.rstrip().endswith((".", "!", "?", "…", "ฯ")):
-                        generation_text = generation_text.rstrip() + "."
-                    # The upstream model overrides its speed when the text is
-                    # fewer than ten UTF-8 bytes. Punctuation adds no words.
-                    while len(generation_text.encode("utf-8")) < 10:
-                        generation_text += "."
-                    reference_seconds = min(sf.info(str(reference_audio)).duration, 12.0)
-                    reference_bytes = len(profile.reference_text.strip().encode("utf-8")) + 3
-                    target_seconds = 0.85 + 0.075 * text_length
-                    estimated_seconds = (
-                        0.9 * reference_seconds * len(generation_text.encode("utf-8")) / reference_bytes
+            original_wav = self._render(generation_text, reference, generation_speed)
+            if short:
+                peak, active_seconds, tail_seconds = self._wav_activity(original_wav)
+                # A single stop consonant or interjection can be voiced for
+                # only 100–150 ms. Avoid stretching it into a repeated word.
+                minimum_activity = min(
+                    0.7, 0.08 + 0.012 * text_length + 0.028 * max(0, text_length - 5)
+                )
+                too_short = peak < SHORT_SPEECH_MIN_PEAK or active_seconds < minimum_activity
+                if too_short or tail_seconds < 0.03:
+                    retry_text = generation_text
+                    if retry_text.endswith("."):
+                        retry_text = retry_text.rstrip(".") + "..."
+                        while len(retry_text.encode("utf-8")) < 10:
+                            retry_text += "."
+                    # Keep the duration estimate stable when only punctuation
+                    # changes. Extend slightly only if the first attempt lacks speech.
+                    retry_speed = generation_speed * (
+                        len(retry_text.encode("utf-8")) / len(generation_text.encode("utf-8"))
                     )
-                    generation_speed = min(1.0, estimated_seconds / target_seconds)
-
-                def render(line: str, output: Path, speed: float = 1.0) -> None:
-                    self._pipeline(
-                        text=line,
-                        ref_voice=str(reference_audio),
-                        ref_text=profile.reference_text,
-                        output_file=str(output),
-                        speed=speed,
-                        check_duration=False,
-                    )
-
-                render(generation_text, wav_path, generation_speed)
-                if short:
-                    peak, active_seconds, tail_seconds = self._wav_activity(wav_path)
-                    # A single stop consonant or interjection can be voiced for
-                    # only 100–150 ms. Avoid stretching it into a repeated word.
-                    minimum_activity = min(
-                        0.7, 0.08 + 0.012 * text_length + 0.028 * max(0, text_length - 5)
-                    )
-                    too_short = peak < SHORT_SPEECH_MIN_PEAK or active_seconds < minimum_activity
-                    if too_short or tail_seconds < 0.03:
-                        retry_path = wav_path.with_name("short-retry.wav")
-                        retry_text = generation_text
-                        if retry_text.endswith("."):
-                            retry_text = retry_text.rstrip(".") + "..."
-                            while len(retry_text.encode("utf-8")) < 10:
-                                retry_text += "."
-                        # Keep the duration estimate stable when only punctuation
-                        # changes. Extend slightly only if the first attempt lacks speech.
-                        retry_speed = generation_speed * (
-                            len(retry_text.encode("utf-8")) / len(generation_text.encode("utf-8"))
-                        )
-                        if too_short:
-                            retry_speed *= 0.85
-                        render(retry_text, retry_path, retry_speed)
-                        retry_peak, retry_active, retry_tail = self._wav_activity(retry_path)
-                        if (
-                            retry_peak >= SHORT_SPEECH_MIN_PEAK
-                            and (
-                                (too_short and retry_active > active_seconds)
-                                or (
-                                    retry_active >= minimum_activity
-                                    and tail_seconds < 0.03
-                                    and retry_tail >= tail_seconds + 0.015
-                                )
+                    if too_short:
+                        retry_speed *= 0.85
+                    retry_wav = self._render(retry_text, reference, retry_speed)
+                    retry_peak, retry_active, retry_tail = self._wav_activity(retry_wav)
+                    if (
+                        retry_peak >= SHORT_SPEECH_MIN_PEAK
+                        and (
+                            (too_short and retry_active > active_seconds)
+                            or (
+                                retry_active >= minimum_activity
+                                and tail_seconds < 0.03
+                                and retry_tail >= tail_seconds + 0.015
                             )
-                        ):
-                            wav_path = retry_path
+                        )
+                    ):
+                        original_wav = retry_wav
 
-                # Keep the original audio so playback speed can respond to new
-                # captions arriving after this line finishes synthesizing.
-                original_wav = wav_path.read_bytes()
-                if short:
-                    original_wav = self._pad_short_wav(original_wav)
+            # Keep the original audio so playback speed can respond to new
+            # captions arriving after this line finishes synthesizing.
+            if short:
+                original_wav = self._pad_short_wav(original_wav)
 
         def play(stopped: Event) -> None:
             import winsound
@@ -273,24 +311,20 @@ class JaiTtsEngine:
                     original_wav if abs(speed - 1.0) < 0.01
                     else self._time_stretch(original_wav, speed)
                 )
+                playback_wav = shape_playback_wav(playback_wav)
                 if not stopped.is_set():
                     if preview:
-                        # winsound cannot play a WAV in memory asynchronously.
-                        # Keep a temporary file alive until preview playback ends.
-                        with tempfile.TemporaryDirectory(prefix="preview-", dir=self.work_dir / "tmp") as folder:
-                            preview_path = Path(folder) / "sample.wav"
-                            preview_path.write_bytes(playback_wav)
-                            self._play_preview_file(preview_path, stopped)
+                        self._play_preview_wav(playback_wav, stopped)
                     else:
                         winsound.PlaySound(playback_wav, winsound.SND_MEMORY | winsound.SND_NODEFAULT)
 
         return play
 
     @staticmethod
-    def _wav_activity(wav_path: Path) -> tuple[float, float, float]:
+    def _wav_activity(wav_bytes: bytes) -> tuple[float, float, float]:
         import numpy as np
 
-        with wave.open(str(wav_path), "rb") as wav:
+        with wave.open(BytesIO(wav_bytes), "rb") as wav:
             sample_rate = wav.getframerate()
             pcm = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").astype(np.float32) / 32768
             channels = wav.getnchannels()
@@ -407,8 +441,25 @@ class JaiTtsEngine:
         reference_audio = Path(profile.reference_audio)
         if not reference_audio.is_file():
             raise FileNotFoundError(f"Voice reference not found: {reference_audio}")
+        stop_event = stopped or Event()
         with self._playback_lock:
-            self._play_preview_file(reference_audio, stopped or Event())
+            if not stop_event.is_set():
+                playback_wav = shape_playback_wav(reference_audio.read_bytes())
+                self._play_preview_wav(playback_wav, stop_event)
+
+    def _play_preview_wav(self, wav_bytes: bytes, stopped: Event) -> None:
+        # winsound requires a file for cancellable, asynchronous previews.
+        if stopped.is_set():
+            return
+        temp_dir = self.work_dir / "tmp"
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(suffix=".wav", dir=temp_dir, delete=False) as stream:
+            wav_path = Path(stream.name)
+        try:
+            wav_path.write_bytes(wav_bytes)
+            self._play_preview_file(wav_path, stopped)
+        finally:
+            wav_path.unlink(missing_ok=True)
 
     @staticmethod
     def _play_preview_file(wav_path: Path, stopped: Event) -> None:

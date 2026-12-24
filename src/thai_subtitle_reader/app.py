@@ -8,12 +8,13 @@ from pathlib import Path
 import json
 import tkinter as tk
 from tkinter import filedialog, font, messagebox, ttk
+from typing import Callable
 
 from .jai_engine import MODE_STEPS, JaiTtsEngine
 from .live_reader import LiveSubtitleReader
 from .queue_manager import SpeechQueue
 from .vi_state_client import DEFAULT_STATE_URL, SubtitleSnapshot
-from .voice_profiles import VOICE_GENDERS, VoiceProfileStore
+from .voice_profiles import VOICE_GENDERS, VoiceProfile, VoiceProfileStore
 from .pronunciation import SKIP_PRONUNCIATION, PronunciationDictionary
 
 
@@ -79,13 +80,7 @@ class ThaiSubtitleReaderApp:
         self._speech_preview_stop = Event()
         root_path = Path(__file__).resolve().parents[2]
         self.pronunciation_dictionary = PronunciationDictionary(root_path / "data" / "pronunciation_dictionary.json", root_path / "work" / "settings" / "pronunciation_dictionary.json")
-        self.voice_store = VoiceProfileStore(
-            root_path / "work" / "settings" / "voice_profiles.json",
-            root_path / "work" / "sources" / "thonburian-tts" / "assets" / "000000.wav",
-            "ใครเป็นผู้รับ",
-            root_path / "work" / "voice_refs" / "jaitts_thai_802" / "voices.json",
-            root_path / "data" / "characters.json",
-        )
+        self.voice_store = VoiceProfileStore(root_path)
         self.detected_speakers: set[str] = set()
         self._playback_settings_path = root_path / "work" / "settings" / "jai_playback.json"
         mode, speed = self._load_playback_settings()
@@ -352,7 +347,6 @@ class ThaiSubtitleReaderApp:
         window.transient(self.root)
         window.columnconfigure(0, weight=1)
 
-        profiles = self.voice_store.profiles()
         library_heading = tk.StringVar(master=window)
         ttk.Label(
             window,
@@ -361,26 +355,13 @@ class ThaiSubtitleReaderApp:
         ).grid(row=0, column=0, sticky="w", padx=14, pady=(14, 4))
         ttk.Label(
             window,
-            text="กลุ่มชาย/หญิงเป็นการประเมินจากระดับเสียงโดยประมาณ · กลุ่มก้ำกึ่งแยกไว้ในโฟลเดอร์ ‘ยังไม่แน่ใจ’",
+            text="เลือกชื่อตัวละครและเสียง แล้วกดบันทึกการจับคู่",
             wraplength=660,
         ).grid(row=1, column=0, sticky="w", padx=14, pady=(0, 12))
 
         speaker_var = tk.StringVar()
         reference_var = tk.StringVar()
-        library_groups: dict[str, dict[str, str]] = {
-            "เสียงเดิม": {},
-            "เสียง Netflix": {},
-            "นักพากย์": {},
-        }
-        for profile in profiles:
-            if profile.built_in:
-                group = "เสียงเดิม"
-            elif profile.profile_id.startswith("nf_"):
-                group = "เสียง Netflix"
-            else:
-                group = "นักพากย์"
-            label = f"{profile.name} · {profile.style} [{profile.profile_id}]"
-            library_groups[group][label] = profile.profile_id
+        library_groups: dict[str, dict[str, str]] = {gender: {} for gender in VOICE_GENDERS}
         voice_vars = {group: tk.StringVar(master=window) for group in library_groups}
 
         def selected_profile_id() -> str | None:
@@ -394,7 +375,7 @@ class ThaiSubtitleReaderApp:
             profile_id = selected_profile_id()
             profile = self.voice_store.get(profile_id) if profile_id else None
             reference_var.set(
-                f"{profile.gender} · {profile.style}\nข้อความเสียงตัวอย่าง: {profile.reference_text}"
+                f"ข้อความเสียงตัวอย่าง: {profile.reference_text}"
                 if profile
                 else ""
             )
@@ -414,11 +395,11 @@ class ThaiSubtitleReaderApp:
             profile_id = selected_profile_id()
             try:
                 if not profile_id:
-                    raise ValueError("Select a voice profile")
+                    raise ValueError("เลือกเสียงชายหรือหญิงก่อน")
                 self.voice_store.assign(speaker_var.get(), profile_id)
                 refresh_mapping_summary()
                 refresh_roster()
-            except ValueError as error:
+            except (OSError, ValueError) as error:
                 messagebox.showerror("Voice assignment", str(error), parent=window)
 
         def preview_voice() -> None:
@@ -438,61 +419,6 @@ class ThaiSubtitleReaderApp:
                 daemon=True,
             ).start()
 
-        def import_voice() -> None:
-            filename = filedialog.askopenfilename(
-                parent=window,
-                title="เลือกไฟล์เสียงอ้างอิง",
-                filetypes=(("ไฟล์เสียง", "*.wav *.mp3 *.flac"),),
-            )
-            if not filename:
-                return
-            source = Path(filename)
-            dialog = tk.Toplevel(window)
-            dialog.title("เพิ่มไฟล์เสียง")
-            dialog.transient(window)
-            dialog.columnconfigure(0, weight=1)
-            dialog.grab_set()
-
-            name_var = tk.StringVar(master=dialog, value=source.stem)
-            gender_var = tk.StringVar(master=dialog, value=VOICE_GENDERS[-1])
-            ttk.Label(
-                dialog, text=f"{source.name}\nใช้ช่วงพูดคนเดียว 1–12 วินาที",
-                wraplength=440,
-            ).grid(row=0, column=0, sticky="w", padx=14, pady=(14, 4))
-            ttk.Label(dialog, text="ชื่อโปรไฟล์").grid(row=1, column=0, sticky="w", padx=14)
-            name_entry = ttk.Entry(dialog, textvariable=name_var)
-            name_entry.grid(row=2, column=0, sticky="ew", padx=14, pady=(0, 8))
-            ttk.Label(dialog, text="กลุ่มเสียง").grid(row=3, column=0, sticky="w", padx=14)
-            ttk.Combobox(dialog, textvariable=gender_var, values=VOICE_GENDERS, state="readonly").grid(
-                row=4, column=0, sticky="ew", padx=14, pady=(0, 8),
-            )
-            ttk.Label(dialog, text="ข้อความที่พูดในคลิป").grid(row=5, column=0, sticky="w", padx=14)
-            transcript = tk.Text(dialog, height=4, width=45, wrap="word", font="TkDefaultFont")
-            transcript.grid(row=6, column=0, sticky="ew", padx=14)
-
-            def save_import() -> None:
-                try:
-                    profile = self.voice_store.import_voice(
-                        source, name_var.get(), transcript.get("1.0", "end-1c"), gender_var.get()
-                    )
-                except (OSError, ValueError, RuntimeError) as error:
-                    messagebox.showerror("เพิ่มเสียงไม่สำเร็จ", str(error), parent=dialog)
-                    return
-                group = "นักพากย์"
-                label = f"{profile.name} · {profile.style} [{profile.profile_id}]"
-                library_groups[group][label] = profile.profile_id
-                voice_search.set("")
-                voice_vars[group].set(label)
-                select_voice(group)
-                refresh_mapping_summary()
-                dialog.destroy()
-
-            actions = ttk.Frame(dialog)
-            actions.grid(row=7, column=0, sticky="e", padx=14, pady=14)
-            ttk.Button(actions, text="เพิ่มเข้าคลัง", command=save_import).pack(side="left", padx=(0, 8))
-            ttk.Button(actions, text="ยกเลิก", command=dialog.destroy).pack(side="left")
-            name_entry.focus_set()
-
         character_search = _search_row(window, 2, 14, "ค้นหาตัวละคร")
         roster = _scrollable_tree(window, 3, 14, columns=("gender", "voice"), show="tree headings", height=10)
         roster.heading("#0", text="Character name")
@@ -506,13 +432,13 @@ class ThaiSubtitleReaderApp:
         mapping.grid(row=4, column=0, sticky="ew", padx=14, pady=(8, 14))
         mapping.columnconfigure(1, weight=1)
         mapping.columnconfigure(3, weight=2)
-        ttk.Label(mapping, text="Character name").grid(row=0, column=0, sticky="w")
+        ttk.Label(mapping, text="ชื่อตัวละคร").grid(row=0, column=0, sticky="w")
         speaker_box = ttk.Combobox(mapping, textvariable=speaker_var, width=22)
         speaker_box.grid(row=0, column=1, padx=(6, 12), sticky="ew")
         voice_boxes = {}
         for row, (group, labels) in enumerate(library_groups.items()):
             padding = (8, 0) if row else 0
-            ttk.Label(mapping, text=group).grid(row=row, column=2, sticky="w", pady=padding)
+            ttk.Label(mapping, text=f"เสียง{group}").grid(row=row, column=2, sticky="w", pady=padding)
             box = ttk.Combobox(
                 mapping,
                 textvariable=voice_vars[group],
@@ -525,12 +451,9 @@ class ThaiSubtitleReaderApp:
             voice_boxes[group] = box
         buttons = ttk.Frame(mapping)
         buttons.grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 0))
-        ttk.Button(buttons, text="Save / assign", command=assign_voice).pack(side="left")
-        ttk.Button(buttons, text="Play sample", command=preview_voice).pack(side="left", padx=(8, 0))
-        ttk.Button(buttons, text="Stop", command=self._speech_preview_stop.set).pack(side="left", padx=(8, 0))
-        ttk.Button(mapping, text="Add ไฟล์เสียง…", command=import_voice).grid(
-            row=2, column=0, columnspan=2, sticky="w", pady=(8, 0),
-        )
+        ttk.Button(buttons, text="บันทึกการจับคู่", command=assign_voice).pack(side="left")
+        ttk.Button(buttons, text="ฟังตัวอย่าง", command=preview_voice).pack(side="left", padx=(8, 0))
+        ttk.Button(buttons, text="หยุด", command=self._speech_preview_stop.set).pack(side="left", padx=(8, 0))
         voice_search = tk.StringVar(master=window)
         ttk.Label(mapping, text="ค้นหาเสียง").grid(row=3, column=2, sticky="w", pady=(8, 0))
         ttk.Entry(mapping, textvariable=voice_search).grid(
@@ -540,11 +463,31 @@ class ThaiSubtitleReaderApp:
             query = voice_search.get().strip().casefold()
             for group, labels in library_groups.items():
                 voice_boxes[group].configure(values=tuple(
-                    label for label, profile_id in labels.items()
-                    if query in label.casefold()
-                    or query in Path(self.voice_store.get(profile_id).reference_audio).stem.casefold()
+                    label for label in labels if query in label.casefold()
                 ))
         voice_search.trace_add("write", filter_voices)
+
+        def refresh_library(selected: VoiceProfile | None = None) -> None:
+            for labels in library_groups.values():
+                labels.clear()
+            for profile in sorted(self.voice_store.profiles(), key=lambda item: item.name.casefold()):
+                labels = library_groups[profile.gender]
+                label = profile.name
+                suffix = 2
+                while label in labels:
+                    label = f"{profile.name} ({suffix})"
+                    suffix += 1
+                labels[label] = profile.profile_id
+                if selected is not None and profile.profile_id == selected.profile_id:
+                    voice_vars[profile.gender].set(label)
+            filter_voices()
+            if selected is not None:
+                select_voice(selected.gender)
+            refresh_mapping_summary()
+
+        ttk.Button(
+            mapping, text="เพิ่มไฟล์เสียง…", command=lambda: self._add_voice_file(window, refresh_library),
+        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
         ttk.Label(mapping, textvariable=reference_var, wraplength=780).grid(
             row=4, column=0, columnspan=4, sticky="w", pady=(10, 0)
         )
@@ -561,7 +504,7 @@ class ThaiSubtitleReaderApp:
                 rows.setdefault(self.voice_store.canonical_name(name), ("detected", self.voice_store.assigned_profile_id(name)))
             for name, (gender, _default_id) in sorted(rows.items(), key=lambda entry: entry[0].casefold()):
                 profile = self.voice_store.get(self.voice_store.assigned_profile_id(name))
-                label = f"{profile.name} · {profile.style}" if profile else ""
+                label = profile.name if profile else ""
                 if query and query not in " ".join((name, *aliases.get(name, []), label)).casefold():
                     continue
                 iid = roster.insert("", "end", text=name, values=(gender, label))
@@ -578,13 +521,62 @@ class ThaiSubtitleReaderApp:
                 show_reference()
         roster.bind("<<TreeviewSelect>>", select_character)
         character_search.trace_add("write", refresh_roster)
-        for group, labels in library_groups.items():
-            if labels:
-                voice_vars[group].set(next(iter(labels)))
-                break
-        show_reference()
-        refresh_mapping_summary()
+        refresh_library()
         refresh_roster()
+
+    def _add_voice_file(self, parent: tk.Misc, on_added: Callable[[VoiceProfile], None]) -> None:
+        selected = filedialog.askopenfilename(
+            parent=parent,
+            title="เลือกไฟล์เสียงผู้พูดคนเดียว",
+            filetypes=[("ไฟล์เสียง", "*.wav *.mp3 *.flac")],
+        )
+        if not selected:
+            return
+        source = Path(selected)
+        gender_by_prefix = {"ช": "ชาย", "ญ": "หญิง"}
+        prefix, separator, name = source.stem.partition("-")
+        inferred_gender = gender_by_prefix.get(prefix, "") if separator else ""
+        dialog = tk.Toplevel(parent)
+        dialog.title("เพิ่มไฟล์เสียง")
+        dialog.transient(parent)
+        dialog.columnconfigure(1, weight=1)
+        voice_name = tk.StringVar(master=dialog, value=name.strip() if inferred_gender else source.stem)
+        gender = tk.StringVar(master=dialog, value=inferred_gender)
+
+        ttk.Label(dialog, text=source.name, wraplength=470).grid(
+            row=0, column=0, columnspan=2, sticky="w", padx=12, pady=10,
+        )
+        ttk.Label(dialog, text="ชื่อเสียง").grid(row=1, column=0, sticky="w", padx=12)
+        ttk.Entry(dialog, textvariable=voice_name, width=40).grid(row=1, column=1, sticky="ew", padx=(0, 12))
+        ttk.Label(dialog, text="กลุ่มเสียง").grid(row=2, column=0, sticky="w", padx=12, pady=6)
+        ttk.Combobox(
+            dialog, textvariable=gender, values=VOICE_GENDERS, state="readonly",
+        ).grid(row=2, column=1, sticky="w", padx=(0, 12), pady=6)
+        ttk.Label(dialog, text="ข้อความที่พูด\nในไฟล์").grid(row=3, column=0, sticky="nw", padx=12)
+        transcript = tk.Text(dialog, height=3, width=42, wrap="word", font="TkTextFont")
+        transcript.grid(row=3, column=1, sticky="ew", padx=(0, 12))
+        ttk.Label(dialog, text="ใช้คลิปยาว 1–12 วินาที และกรอกคำพูดให้ตรงกับเสียง").grid(
+            row=4, column=0, columnspan=2, sticky="w", padx=12, pady=(6, 0),
+        )
+
+        def add() -> None:
+            try:
+                profile = self.voice_store.import_voice(
+                    source, voice_name.get(), transcript.get("1.0", "end-1c"), gender.get(),
+                )
+            except (OSError, ValueError, RuntimeError) as error:
+                messagebox.showerror("เพิ่มไฟล์เสียง", str(error), parent=dialog)
+                return
+            dialog.destroy()
+            on_added(profile)
+
+        actions = ttk.Frame(dialog)
+        actions.grid(row=5, column=0, columnspan=2, sticky="e", padx=12, pady=10)
+        ttk.Button(actions, text="ยกเลิก", command=dialog.destroy).pack(side="left", padx=(0, 8))
+        ttk.Button(actions, text="เพิ่มเข้าคลัง", command=add).pack(side="left")
+        dialog.wait_visibility()
+        dialog.grab_set()
+        transcript.focus_set()
 
     def _play_voice_preview(self, engine: JaiTtsEngine, profile_id: str) -> None:
         try:

@@ -1,56 +1,57 @@
 # Name | gender | aliases (comma-separated). Gender supplied by the user.
+# Additional full-name aliases checked against https://www.rockstargames.com/VI/credits
 Lucia|female|Lucia Caminos
 Jason|male|Jason Duval
 Brian|male|Brian Heder
 Cal|male|Cal Hampton
 Boobie|male|Boobie Ike
-Dre'Quan|male|Dre'Quan Priest,DreQuan
+Dre'Quan|male|Dre'Quan Priest,DreQuan,Dre’Quan,Dre’Quan Priest
 Bae-Luxe|female|Bae Luxe
-Roxy|female|
+Roxy|female|Roxy Rashad
 Raul|male|Raul Bautista
-Giorgio|male|
-Kordell|male|
-Aldo|male|
+Giorgio|male|Giorgio Gallo
+Kordell|male|Kordell Grant
+Aldo|male|Aldo Méndez,Aldo Mendez,Captain Aldo Méndez,Captain Méndez,Captain Mendez
 Wyman|male|
 Donnie|male|
-Kenton|male|
-Mattia|male|
+Kenton|male|Kenton Rees
+Mattia|male|Mattia Tauro
 Tomás|male|Tomas
-Abe|male|
-Andrés|male|Andres
+Abe|male|Abraham Gonzalez
+Andrés|male|Andres,Andrés de León,Andres de Leon
 Lori|female|Lori Heder
-Katerina|female|Kat
-Mia|female|
+Katerina|female|Kat,Katerina Rosselli
+Mia|female|Mia Caminos
 Lorena|female|
 Tia|female|
 Valentina|female|
-Petra|female|
-Camila|female|
+Petra|female|Petra Navarro
+Camila|female|Camila Fuentes,Senator Camila Fuentes
 Felipe|male|
 Karim|male|
-Francisco|male|
-Nate|male|
+Francisco|male|Francisco Delgado,Cisco
+Nate|male|Nate Bozer,Nathan Bozer
 Jalen|male|J-Wang
 Arlo|male|
 Raymond|male|Ray
 Ernesto|male|
-Tyrone|male|
+Tyrone|male|Tyrone Russo
 Dardan|male|
-Vinny|male|
-Kevin|male|
-Gustavo|male|
-Omar|male|
+Vinny|male|Vinny Capsik
+Kevin|male|Kevin Kueh
+Gustavo|male|Gustavo Herrera
+Omar|male|Omar Dawoud
 Dunk|male|
-Moses|male|
+Moses|male|Moses Watkins,Mo
 Billy|male|
 Monty|male|
 Terro|male|
 Bones|male|
 Eddie|male|
 Andrea|female|
-Nicole|female|
-Raina|female|
-Liz|female|
+Nicole|female|Nicole Park
+Raina|female|Raina Koleva
+Liz|female|Liz Jackson
 Jackie|female|
 Bailey|female|
 Jenna|female|
@@ -64,15 +65,15 @@ Shayna|female|
 Linda|female|
 Vicki|female|
 Sarah|female|
-Shirley|female|
+Shirley|female|Shirley Baker
 Vanessa|female|
 Sandy|female|
 Officer Jackson|female|
 DWNPLY|male|Downplay
 Phil|male|
-César|male|Cesar
-Rafa|male|
-Gil|male|
+César|male|Cesar,César Navarro,Cesar Navarro
+Rafa|male|Rafa de León Navarro,Rafa de Leon Navarro
+Gil|male|Gil Reynolds
 Santino|male|Santi
 Frankie|male|
 Bush|male|
@@ -110,11 +111,11 @@ Peggy|female|
 Rita|female|
 Tootsie|female|
 Hammer Lady|female|
-Bret|male|
-Randy|male|
-Yago|male|
-Yasmani|male|
-Benedict|male|
+Bret|male|Bret Vogel
+Randy|male|Randy Kozlov
+Yago|male|Yago Jiménez,Yago Jimenez
+Yasmani|male|Yasmani Cabrera
+Benedict|male|Benedict Halifax
 Papa Audacity|male|
 Kirk|male|
 Dumpster Lawyer|male|
@@ -122,7 +123,7 @@ Kyle|male|
 Noah|male|
 Zach|male|
 Camilo|male|
-Niko|male|
+Niko|male|Niko Bellic,The Hitman
 Jimmy|male|
 Kent Paul|male|
 Alexi|male|
@@ -139,7 +140,7 @@ Dr. Bill|male|
 Elonzo|male|
 Emelda|female|
 Felix|male|
-Galecki|male|
+Galecki|male|Galeki,Pete Galeki,Sergeant Pete Galeki
 Janice|female|
 Jaylah|female|
 Joey|male|

@@ -26,5 +26,10 @@
   {"name":"Unnamed GTA VI corrections officer","aliases":["Corrections officer"],"gender":"unknown","voice_id":"th_voice_155","source":"https://gta.fandom.com/wiki/Category%3ACharacters_in_GTA_VI"},
   {"name":"Unnamed GTA VI Hamlet woman","aliases":["Hamlet woman"],"gender":"female","voice_id":"th_voice_156","source":"https://gta.fandom.com/wiki/Category%3ACharacters_in_GTA_VI"},
   {"name":"Unnamed GTA VI Leonida impertinent","aliases":["Leonida impertinent"],"gender":"unknown","voice_id":"th_voice_157","source":"https://gta.fandom.com/wiki/Category%3ACharacters_in_GTA_VI"},
-  {"name":"Unnamed GTA VI VCPD officer","aliases":["VCPD officer"],"gender":"unknown","voice_id":"th_voice_158","source":"https://gta.fandom.com/wiki/Category%3ACharacters_in_GTA_VI"}
+  {"name":"Unnamed GTA VI VCPD officer","aliases":["VCPD officer"],"gender":"unknown","voice_id":"th_voice_158","source":"https://gta.fandom.com/wiki/Category%3ACharacters_in_GTA_VI"},
+  {"name": "Barbara Kolt", "aliases": [], "gender": "female", "source": "https://thegta.wiki/wiki/kolt-associates/"},
+  {"name": "Drew Kolt", "aliases": [], "gender": "male", "source": "https://thegta.wiki/wiki/kolt-associates/"},
+  {"name": "Kasy Kolt", "aliases": [], "gender": "male", "source": "https://thegta.wiki/wiki/kolt-associates/"},
+  {"name": "Ethan Kolt", "aliases": [], "gender": "male", "source": "https://thegta.wiki/wiki/kolt-associates/"},
+  {"name": "Kolt & Associates", "aliases": ["Kolt and Associates", "Kolt Associates", "Kolt & Sociat"], "gender": "group", "source": "https://thegta.wiki/wiki/kolt-associates/"}
 ]

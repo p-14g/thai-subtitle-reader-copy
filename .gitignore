@@ -1,4 +1,6 @@
 work/
+Voice_actor/
+Voice_actor.zip
 .venv/
 __pycache__/
 *.py[cod]

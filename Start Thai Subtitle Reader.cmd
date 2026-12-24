@@ -1,6 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+set "HF_HUB_OFFLINE=1"
 
 if not exist "work\envs\jai-tts\Scripts\python.exe" (
     echo JaiTTS environment was not found.
