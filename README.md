@@ -25,6 +25,8 @@ Install the declared Python dependencies into the project's environment with `wo
 
 Use `Character voices…` to assign a voice to a roster name or a custom speaker name. The app saves the selected speech mode and playback speed in `work/settings/jai_playback.json`.
 
+Use `Add ไฟล์เสียง…` in Character voices to import a WAV, MP3, or FLAC clip with one speaker (1–12 seconds). Enter the words spoken in the clip as the reference transcript. The app saves a local WAV copy and adds the profile to `นักพากย์` for preview and assignment. Imported audio and the custom catalog are stored in `work/voice_refs/custom/`.
+
 No screenshots or OCR are used for subtitle acquisition.
 
 The 802 reference WAVs and matching text are kept in ignored `work/voice_refs/jaitts_thai_802/`; they are not added to GitHub. Pitch grouping puts 302 samples in `reference_audio/ชาย_คาดการณ์` and 500 in `reference_audio/หญิง_คาดการณ์`. The 81 voices that originally fell in the uncertain pitch range were moved into the female folder at the user's request; their pitch tags remain marked as uncertain. The thresholds and limitations are recorded in `PITCH_GROUPING.txt`. JaiTTS character-to-voice assignments are stored in ignored `work/settings/voice_profiles.json`.

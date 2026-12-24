@@ -9,11 +9,13 @@ import random
 import tempfile
 from threading import RLock
 from typing import Any
+from uuid import uuid4
 
 
 REFERENCE_EXCLUSIONS = Path(__file__).resolve().parents[2] / "data" / "jai_excluded_references.txt"
 UNNAMED_SPEAKERS = {"", "npc", "unknown", "unnamed", "speaker", "unnamed npc", "generic npc"}
 ROSTER_GENDERS = {"male": "คาดว่าเสียงชาย", "female": "คาดว่าเสียงหญิง"}
+VOICE_GENDERS = (*ROSTER_GENDERS.values(), "ยังไม่แน่ใจ")
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +45,11 @@ class VoiceProfileStore:
         self._profiles: dict[str, VoiceProfile] = {}
         self._assignments: dict[str, str] = {}
         self._characters: list[dict[str, Any]] = []
+        voice_refs_dir = (
+            catalog_path.parent.parent if catalog_path is not None
+            else settings_path.parent.parent / "voice_refs"
+        )
+        self._custom_catalog = voice_refs_dir / "custom" / "voices.json"
         if characters_path is not None:
             try:
                 data = json.loads(characters_path.read_text(encoding="utf-8"))
@@ -51,7 +58,7 @@ class VoiceProfileStore:
                 pass
         if catalog_path is not None:
             self._load_catalog(catalog_path)
-            self._load_catalog(catalog_path.parent.parent / "custom" / "voices.json", built_in=False)
+        self._load_catalog(self._custom_catalog, built_in=False)
         if characters_path is not None:
             self._load_user_roster(characters_path.with_name("user_characters.csv"))
         if not self._profiles:
@@ -72,7 +79,67 @@ class VoiceProfileStore:
         self.load()
 
     def profiles(self) -> list[VoiceProfile]:
-        return list(self._profiles.values())
+        with self._lock:
+            return list(self._profiles.values())
+
+    def import_voice(self, source: Path, name: str, reference_text: str, gender: str) -> VoiceProfile:
+        """Add a local recording and its transcript to the custom voice catalog."""
+        import numpy as np
+        import soundfile as sf
+
+        name = " ".join(name.split())
+        reference_text = " ".join(reference_text.split())
+        if not name or not any(char.isalnum() for char in reference_text):
+            raise ValueError("กรอกชื่อเสียงและข้อความที่พูดในคลิปก่อน")
+        if gender not in VOICE_GENDERS:
+            raise ValueError("เลือกกลุ่มเสียงจากรายการ")
+
+        with sf.SoundFile(source) as recording:
+            sample_rate = recording.samplerate
+            duration = len(recording) / sample_rate
+            if not 1 <= duration <= 12:
+                raise ValueError("ไฟล์เสียงต้องยาว 1–12 วินาที กรุณาตัดช่วงพูดแล้วลองอีกครั้ง")
+            pcm = recording.read(dtype="float32", always_2d=True).mean(axis=1)
+        if not np.isfinite(pcm).all() or np.max(np.abs(pcm), initial=0.0) < 0.001:
+            raise ValueError("ไฟล์นี้ไม่มีสัญญาณเสียงที่ใช้เป็นตัวอย่างได้")
+
+        with self._lock:
+            catalog = self._custom_catalog
+            try:
+                records = json.loads(catalog.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                records = []
+            if not isinstance(records, list):
+                raise ValueError("อ่านรายการเสียงนักพากย์ไม่ได้ กรุณาตรวจไฟล์ voices.json")
+
+            profile_id = f"custom_{uuid4().hex[:12]}"
+            audio = catalog.parent / f"{profile_id}.wav"
+            profile = VoiceProfile(
+                profile_id, name, gender, "ไฟล์นำเข้า", str(audio.resolve()), reference_text,
+                built_in=False,
+            )
+            records.append({
+                "id": profile_id,
+                "name": name,
+                "gender": gender,
+                "style_tags": [profile.style],
+                "audio": audio.name,
+                "prompt_text": reference_text,
+            })
+            catalog.parent.mkdir(parents=True, exist_ok=True)
+            pending_catalog = catalog.with_name(f"{profile_id}.tmp")
+            try:
+                sf.write(audio, pcm, sample_rate, subtype="PCM_16")
+                pending_catalog.write_text(
+                    json.dumps(records, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+                )
+                pending_catalog.replace(catalog)
+            except (OSError, RuntimeError):
+                pending_catalog.unlink(missing_ok=True)
+                audio.unlink(missing_ok=True)
+                raise
+            self._profiles[profile_id] = profile
+            return profile
 
     def get(self, profile_id: str) -> VoiceProfile | None:
         return self._profiles.get(profile_id)

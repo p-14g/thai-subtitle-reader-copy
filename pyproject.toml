@@ -10,6 +10,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "av==19.1.0",
     "numpy>=1.26,<3",
+    "soundfile>=0.13,<1",
 ]
 
 [tool.setuptools.packages.find]
