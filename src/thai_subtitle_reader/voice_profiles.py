@@ -58,6 +58,7 @@ class VoiceProfileStore:
                 pass
         if catalog_path is not None:
             self._load_catalog(catalog_path)
+        self._load_catalog(voice_refs_dir / "starter" / "voices.json")
         self._load_catalog(self._custom_catalog, built_in=False)
         if characters_path is not None:
             self._load_user_roster(characters_path.with_name("user_characters.csv"))
@@ -154,12 +155,13 @@ class VoiceProfileStore:
             if assigned:
                 return self._profiles[assigned]
             character = self._find_character(key)
+            gender = str(character.get("gender", "")) if character else ""
             allowed = self._unused_candidates(
                 set(self._effective_assignments().values()),
-                gender=str(character.get("gender", "")) if character else "",
+                gender=gender,
             )
             if not allowed:
-                raise ValueError("คลังเสียงที่ยังไม่ถูกใช้หมดแล้ว")
+                return self._profiles[self.choose_voice_for_gender(gender, 0)]
             assigned = random.choice(allowed)
             if character:
                 self._defaults[key] = assigned

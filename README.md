@@ -2,15 +2,13 @@
 
 Windows desktop app that reads Thai subtitles directly from VI Translator's loopback HTTP endpoint (`http://127.0.0.1:8790/state`) and speaks them with offline JaiTTS. Subtitle acquisition does not use screenshots or OCR.
 
-## Development status
+## Setup on a new Windows PC
 
-- JaiTTS runs locally on the RTX 4060 and has been benchmarked in `work/results`.
-- IndexTTS2-Thai was removed from the project at the user's request.
-- VI Translator's local `/state` endpoint returned HTTP 200, and the new parser received a live Thai subtitle snapshot with speaker `JASON`.
-- The user confirmed the app reads VI Translator subtitles aloud; the reported delay was about one second.
-- The speech queue serializes playback and suppresses repeated subtitle text.
-- A local JaiTTS reference library has 802 Thai samples with matching prompt text. The app can preview samples and assign a voice to each detected speaker.
-- Voice references are grouped into likely male-pitched, likely female-pitched, and uncertain folders using median fundamental frequency (F0); these are estimates, not verified speaker attributes.
+1. Clone this repository and open the cloned folder in Codex.
+2. Paste the contents of [SETUP-CODEX.txt](SETUP-CODEX.txt) into Codex. It covers the project environment, gated JaiTTS model access, and one licensed synthetic Thai starter voice from Som TTS.
+3. Open VI Translator with live translation enabled. Launch `Start Thai Subtitle Reader.cmd` and click **Start reading**.
+
+This repository contains source code and starter text data. Setup stores the model and starter audio under the local `work/` directory.
 
 ## Source layout
 
@@ -29,7 +27,7 @@ Use `Add ไฟล์เสียง…` in Character voices to import a WAV, MP
 
 No screenshots or OCR are used for subtitle acquisition.
 
-The 802 reference WAVs and matching text are kept in ignored `work/voice_refs/jaitts_thai_802/`; they are not added to GitHub. Pitch grouping puts 302 samples in `reference_audio/ชาย_คาดการณ์` and 500 in `reference_audio/หญิง_คาดการณ์`. The 81 voices that originally fell in the uncertain pitch range were moved into the female folder at the user's request; their pitch tags remain marked as uncertain. The thresholds and limitations are recorded in `PITCH_GROUPING.txt`. JaiTTS character-to-voice assignments are stored in ignored `work/settings/voice_profiles.json`.
+The general voice list includes the starter catalog under `work/voice_refs/starter/`. Characters can share an existing voice when the pool of unused voices is exhausted. Character-to-voice assignments are stored under `work/settings/voice_profiles.json`.
 
 # Built-in character names and pronunciation rules
 
@@ -39,9 +37,9 @@ VI. Character names and gender labels are metadata only; assigned Thai JaiTTS
 reference voices are generic local samples, not the game's actors or cloned
 character voices. User-supplied labels such as `unknown` and `non-binary` are
 preserved. Voice changes save against the canonical character name, including
-when subtitles use an alias such as `Jason` for `Jason Duval`. An unrecognized
-named speaker gets a random voice saved for that speaker; an unnamed NPC gets
-a newly randomized voice for each subtitle line.
+when subtitles use an alias such as `Jason` for `Jason Duval`. Unrecognized
+named speakers get a saved assignment when an unused voice is available.
+Unnamed NPCs receive a randomized voice for each subtitle line.
 
 - [Characters in GTA VI](https://gta.fandom.com/wiki/Characters_in_GTA_VI)
 - [Category: Characters in GTA VI](https://gta.fandom.com/wiki/Category%3ACharacters_in_GTA_VI)
